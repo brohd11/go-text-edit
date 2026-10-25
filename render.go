@@ -196,6 +196,7 @@ func (s *Screen) body() string {
 	bar := s.barVisible()
 	total := s.rowCount()
 	sb := s.syncBar()
+	trackColors := s.scrollbarSignColors()
 	pad := strings.Repeat(" ", s.gutter())
 	var b strings.Builder
 	for i := 0; i < s.h; i++ {
@@ -213,7 +214,11 @@ func (s *Screen) body() string {
 			b.WriteString(strings.Repeat(" ", s.textW()))
 		}
 		if bar {
-			b.WriteString(sb.Cell(i))
+			if trackColors != nil {
+				b.WriteString(sb.CellWithTrackColor(i, trackColors[i]))
+			} else {
+				b.WriteString(sb.Cell(i))
+			}
 		}
 	}
 	return b.String()

@@ -131,9 +131,10 @@ type Screen struct {
 	lastSearchBar bool
 	sizeDirty     bool
 
-	signColumns map[string]*signColumn // host-named per-line decoration columns (see signs.go)
-	signOrder   []string               // outermost to innermost; registration order for unlisted columns
-	onSignClick func(*core.Shared, SignClick) (core.Action, bool)
+	signColumns         map[string]*signColumn // host-named per-line decoration columns (see signs.go)
+	signOrder           []string               // outermost to innermost; registration order for unlisted columns
+	onSignClick         func(*core.Shared, SignClick) (core.Action, bool)
+	scrollbarSignColumn string // opt-in source of track colors; empty disables projection
 
 	bar components.Scrollbar // the right-edge bar; holds the thumb grab while it is dragged
 
