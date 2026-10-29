@@ -188,29 +188,24 @@ func TestEditorShiftSelectionSpansLines(t *testing.T) {
 }
 
 // TestEditorShiftWordSelection: the word chords select over the SAME moves alt+←/→
-// already make, trailing spaces and all (wordForwardPos), rather than a second notion of
+// already make, skipping separators before crossing a word, rather than a second notion of
 // where a word ends.
 func TestEditorShiftWordSelection(t *testing.T) {
 	s, _ := newEditor(Opts{})
 	s.setContent("foo bar baz")
 
 	s.key(nil, keyMsg("ctrl+shift+right"))
-	if got := s.selectedText(); got != "foo " {
-		t.Fatalf("ctrl+shift+→ selected %q, want %q", got, "foo ")
+	if got := s.selectedText(); got != "foo" {
+		t.Fatalf("ctrl+shift+→ selected %q, want %q", got, "foo")
 	}
 	s.key(nil, keyMsg("ctrl+shift+right"))
-	if got := s.selectedText(); got != "foo bar " {
-		t.Fatalf("a second ctrl+shift+→ selected %q, want %q", got, "foo bar ")
-	}
-	// Back lands on the previous word's end where forward lands on the next word's start,
-	// so the trailing space is given up on its own press.
-	s.key(nil, keyMsg("ctrl+shift+left"))
 	if got := s.selectedText(); got != "foo bar" {
-		t.Fatalf("ctrl+shift+← pulled back to %q, want %q", got, "foo bar")
+		t.Fatalf("a second ctrl+shift+→ selected %q, want %q", got, "foo bar")
 	}
+	// Back crosses bar to its start, leaving the preceding space selected.
 	s.key(nil, keyMsg("ctrl+shift+left"))
-	if got := s.selectedText(); got != "foo" {
-		t.Fatalf("a second ctrl+shift+← pulled back to %q, want %q", got, "foo")
+	if got := s.selectedText(); got != "foo " {
+		t.Fatalf("ctrl+shift+← pulled back to %q, want %q", got, "foo ")
 	}
 	// All the way back onto the anchor at column 0 — the word chords share the one
 	// anchor with the arrows, so this collapses rather than selecting backwards.

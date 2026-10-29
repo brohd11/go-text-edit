@@ -999,9 +999,9 @@ func (s *Screen) KeyName(m tea.KeyPressMsg) string {
 }
 
 // key routes one keystroke. Editor-local keys are matched as raw strings (arrows match
-// only the arrow keycodes so k/j/h/l stay typable); the word and line chords mirror
-// bubbles' textinput. shift+tab aliases tab only on a standalone editor: in a pane it is
-// the host's pane key.
+// only the arrow keycodes so k/j/h/l stay typable); the word and line chords use
+// bubbles' textinput bindings. shift+tab aliases tab only on a standalone editor:
+// in a pane it is the host's pane key.
 func (s *Screen) key(sh *core.Shared, m tea.KeyPressMsg) (core.Screen, core.Action) {
 	k := s.KeyName(m)
 	if k != "up" && k != "down" && k != "shift+up" && k != "shift+down" {

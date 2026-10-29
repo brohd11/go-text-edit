@@ -845,8 +845,8 @@ func TestEditorWordDelete(t *testing.T) {
 	s.setContent("foo bar")
 	s.curY, s.curX = 0, 1
 	s.key(nil, keyMsg("alt+delete"))
-	if got := buffer(s); got != "fbar" {
-		t.Fatalf("alt+delete mid-word: buffer = %q, want %q", got, "fbar")
+	if got := buffer(s); got != "f bar" {
+		t.Fatalf("alt+delete mid-word: buffer = %q, want %q", got, "f bar")
 	}
 	// …and at end of line pulls the next line up.
 	s.setContent("ab\ncd")
@@ -1053,18 +1053,15 @@ func TestEditorBackwardWordDeleteSymbolBoundaries(t *testing.T) {
 	}
 }
 
-// TestEditorWordNav pins the two word jumps and the asymmetry between them: alt/ctrl+left
-// goes to the previous word's END (wrapping to the previous line's end at column 0),
-// alt/ctrl+right to the next word's START (wrapping at end of line). They stop on opposite
-// sides of a gap on purpose — each lands where the text it is heading for begins or ends.
+// TestEditorWordNav pins word starts/ends and crossing logical line boundaries.
 func TestEditorWordNav(t *testing.T) {
 	s, _ := newEditor(Opts{})
 	s.setContent("foo bar\n  baz quux")
 
 	s.curY, s.curX = 0, 5 // inside "bar"
 	s.key(nil, keyMsg("alt+left"))
-	if s.curX != 3 {
-		t.Fatalf("alt+left to the previous word's end: curX = %d, want 3", s.curX)
+	if s.curX != 4 {
+		t.Fatalf("alt+left to the word's start: curX = %d, want 4", s.curX)
 	}
 	s.key(nil, keyMsg("alt+left")) // no word before "foo": the line start
 	if s.curX != 0 {
@@ -1077,9 +1074,9 @@ func TestEditorWordNav(t *testing.T) {
 	}
 
 	s.curY, s.curX = 0, 0
-	s.key(nil, keyMsg("alt+right")) // past "foo" and the space
-	if s.curX != 4 {
-		t.Fatalf("alt+right to next word: curX = %d, want 4", s.curX)
+	s.key(nil, keyMsg("alt+right")) // past "foo", before the space
+	if s.curX != 3 {
+		t.Fatalf("alt+right to word end: curX = %d, want 3", s.curX)
 	}
 	s.key(nil, keyMsg("ctrl+right")) // no more words on line 1 → its end
 	if s.curY != 0 || s.curX != 7 {
@@ -1089,13 +1086,13 @@ func TestEditorWordNav(t *testing.T) {
 	if s.curY != 1 || s.curX != 0 {
 		t.Fatalf("ctrl+right wraps to next line: (%d,%d), want (1,0)", s.curY, s.curX)
 	}
-	s.key(nil, keyMsg("alt+right")) // leading spaces → "baz"
-	if s.curX != 2 {
-		t.Fatalf("alt+right over leading spaces: curX = %d, want 2", s.curX)
+	s.key(nil, keyMsg("alt+right")) // leading spaces and "baz"
+	if s.curX != 5 {
+		t.Fatalf("alt+right over leading spaces and word: curX = %d, want 5", s.curX)
 	}
-	s.key(nil, keyMsg("alt+right")) // past "baz" and the space → "quux"
-	if s.curX != 6 {
-		t.Fatalf("alt+right to next word: curX = %d, want 6", s.curX)
+	s.key(nil, keyMsg("alt+right")) // space and "quux"
+	if s.curX != 10 {
+		t.Fatalf("alt+right to next word end: curX = %d, want 10", s.curX)
 	}
 
 	// alt+b and alt+f are not extra aliases — they are the bytes a terminal sends for
@@ -1104,13 +1101,13 @@ func TestEditorWordNav(t *testing.T) {
 	// bar advertises only the arrows.
 	s.curY, s.curX = 0, 5 // inside "bar"
 	s.key(nil, keyMsg("alt+b"))
-	if s.curX != 3 {
-		t.Fatalf("alt+b to the previous word's end: curX = %d, want 3", s.curX)
+	if s.curX != 4 {
+		t.Fatalf("alt+b to the word's start: curX = %d, want 4", s.curX)
 	}
 	s.curY, s.curX = 0, 0
 	s.key(nil, keyMsg("alt+f"))
-	if s.curX != 4 {
-		t.Fatalf("alt+f to next word: curX = %d, want 4", s.curX)
+	if s.curX != 3 {
+		t.Fatalf("alt+f to word end: curX = %d, want 3", s.curX)
 	}
 }
 

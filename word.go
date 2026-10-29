@@ -2,18 +2,13 @@ package editor
 
 import "unicode"
 
-// Word and line motion for Screen, mirroring the bubbles/textinput KeyMap so the
-// alt+arrow / ctrl+w chords behave the way they do in a plain input.
+// Word and line motion and deletion for Screen.
 
-// ---------- word/line operations (the bubbles/textinput KeyMap mirror) ----------
-
-// isWordSpace delimits words: whitespace only, the same notion textinput uses (no
-// alnum/punct classes — keep it stupidly simple).
 func isWordSpace(r rune) bool { return unicode.IsSpace(r) }
 
 // editorWordClass groups runes into whitespace, word (letters, digits, '_') and
-// punctuation, for double-click selection and word deletion (finer than word movement,
-// so "foo.bar" selects "foo", ".", "bar" separately).
+// punctuation. Movement treats both whitespace and punctuation as separators;
+// double-click selection and backward deletion distinguish all three classes.
 func editorWordClass(r rune) int {
 	switch {
 	case isWordSpace(r):
@@ -45,9 +40,8 @@ func wordBoundsAt(line []rune, col int) (int, int) {
 	return from, to
 }
 
-// wordBackPos is where WordBackward moves: at column 0 the previous line's end, else back
-// over word runes then the spaces before them. It lands behind the previous word, the
-// mirror of wordForwardPos.
+// wordBackPos skips separators behind the caret, then crosses one word to its start.
+// At column 0 it moves to the previous line's end instead.
 func (s *Screen) wordBackPos() (int, int) {
 	y, x := s.curY, s.curX
 	if x == 0 {
@@ -57,17 +51,17 @@ func (s *Screen) wordBackPos() (int, int) {
 		return y - 1, len(s.lines[y-1])
 	}
 	line := s.lines[y]
-	for x > 0 && !isWordSpace(line[x-1]) {
+	for x > 0 && editorWordClass(line[x-1]) != 1 {
 		x--
 	}
-	for x > 0 && isWordSpace(line[x-1]) {
+	for x > 0 && editorWordClass(line[x-1]) == 1 {
 		x--
 	}
 	return y, x
 }
 
-// wordForwardPos is the position WordForward would move to: at end of line the next
-// line's start, else past the rest of the current word then any spaces after it.
+// wordForwardPos skips separators ahead of the caret, then crosses one word to its end.
+// At end of line it moves to the next line's start instead.
 func (s *Screen) wordForwardPos() (int, int) {
 	y, x := s.curY, s.curX
 	line := s.lines[y]
@@ -77,10 +71,10 @@ func (s *Screen) wordForwardPos() (int, int) {
 		}
 		return y + 1, 0
 	}
-	for x < len(line) && !isWordSpace(line[x]) {
+	for x < len(line) && editorWordClass(line[x]) != 1 {
 		x++
 	}
-	for x < len(line) && isWordSpace(line[x]) {
+	for x < len(line) && editorWordClass(line[x]) == 1 {
 		x++
 	}
 	return y, x
