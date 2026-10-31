@@ -79,6 +79,7 @@ func (s *Screen) EditItems() []components.MenuItem {
 	}
 	if s.searchEnabled {
 		items = append(items, row("Search", 's', "ctrl+f", tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl}, false))
+		items = append(items, row("Replace", 'e', "ctrl+r", tea.KeyPressMsg{Code: 'r', Mod: tea.ModCtrl}, false))
 	}
 	return append(items,
 		row("Indent", 'i', "alt+.", tea.KeyPressMsg{Code: '.', Mod: tea.ModAlt}, false),

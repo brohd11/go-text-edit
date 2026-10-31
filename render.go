@@ -66,8 +66,18 @@ func (s *Screen) searchBarVisible() bool {
 	return s.searchEnabled && (s.searchEditing || s.searchQuery != "")
 }
 
-// searchBar renders the unfocused search bar; clicking it opens the LineEditScreen over
-// the same shell.
+func (s *Screen) searchBarHeight() int {
+	if !s.searchBarVisible() {
+		return 0
+	}
+	if s.replaceMode {
+		return editorReplaceBarH
+	}
+	return editorSearchBarH
+}
+
+// searchBar renders the retained find/replace bar; clicking it reopens the focused
+// overlay over the same shell.
 func (s *Screen) searchBar() string {
 	w := s.paneW()
 	contentW := max(w-4, 1) // two border cells and one padding cell on each side
@@ -80,6 +90,9 @@ func (s *Screen) searchBar() string {
 	content := ansi.Truncate("find: "+s.searchQuery, queryW, "…")
 	if trailer != "" {
 		content += strings.Repeat(" ", max(queryW-lipgloss.Width(content), 0)+1) + trailer
+	}
+	if s.replaceMode {
+		content += "\n" + ansi.Truncate("replace: "+s.replaceValue, contentW, "…")
 	}
 	return retainedSearchBox().Width(contentW + 4).Render(content)
 }
@@ -173,7 +186,7 @@ func (s *Screen) View(*core.Shared) string {
 // is edited in a pushed overlay that writes straight to this screen, so no resize happens
 // in between; View is the reliable place to catch it (as ListPanel's filter line does).
 func (s *Screen) syncSearchBarHeight() {
-	if s.lastSizeW > 0 && s.searchBarVisible() != s.lastSearchBar {
+	if s.lastSizeW > 0 && s.searchBarHeight() != s.lastSearchBarH {
 		s.sizeDirty = true
 		s.SetSize(nil, s.lastSizeW, s.lastSizeH)
 	}

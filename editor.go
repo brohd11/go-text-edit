@@ -1,5 +1,5 @@
 // Package editor is bubblestack's text editor screen: syntax highlighting, undo, block
-// indent, comment toggling, search, LSP-shaped completion and edits, and host sign
+// indent, comment toggling, find/replace, LSP-shaped completion and edits, and host sign
 // columns. It composes the shared components (MenuScreen, LineEditScreen, DialogScreen,
 // Frame). Start at New and Opts; the other files split one type by concern.
 package editor
@@ -126,10 +126,10 @@ type Screen struct {
 
 	// The geometry SetSize last laid out, so an unchanged re-size costs nothing. See
 	// SetSize; sizeDirty is how a change that is not a dimension (SetEmbedded) forces it.
-	lastSizeW     int
-	lastSizeH     int
-	lastSearchBar bool
-	sizeDirty     bool
+	lastSizeW      int
+	lastSizeH      int
+	lastSearchBarH int
+	sizeDirty      bool
 
 	signColumns         map[string]*signColumn // host-named per-line decoration columns (see signs.go)
 	signOrder           []string               // outermost to innermost; registration order for unlisted columns
@@ -159,9 +159,11 @@ type Screen struct {
 	revision, savedRevision, nextRevision uint64
 	completion                            *editorCompletionSession
 
-	searchEnabled bool          // Opts.Search: ctrl+f and match rendering are available
-	searchEditing bool          // the modal line edit is open; keeps its bottom rows reserved even while empty
+	searchEnabled bool          // Opts.Search: find/replace and match rendering are available
+	searchEditing bool          // a find/replace overlay is open; reserves bottom rows even while empty
 	searchQuery   string        // live query; retained after enter or escape
+	replaceMode   bool          // the retained bar has both find and replace rows
+	replaceValue  string        // retained literal replacement text
 	searchSeq     int           // editSeq represented by searchMatches (-1 means stale)
 	searchCached  string        // query represented by searchMatches
 	searchMatches [][]textRange // per-line, non-overlapping display-cell ranges
@@ -221,7 +223,7 @@ type wrapRow struct {
 //   - Border draws the shared frame with the title as its legend.
 //   - Highlighter overrides ResolveLanguage's highlighter and survives save-as.
 //     Highlighters that do not reconstruct the line exactly are ignored.
-//   - Search enables ctrl+f literal search over a bar reserved at the bottom edge.
+//   - Search enables ctrl+f literal search and ctrl+r replace over a bottom-edge bar.
 //   - ContextMenu enables the right-click menu; ContextItems appends host rows to it,
 //     consulted per press. Rows should leave Hint empty. MenuStyle sets its look.
 //   - Indent/IndentWidth pick the unit block indent uses (tab always types '\t'); the
@@ -658,6 +660,7 @@ func (s *Screen) searchEdit(sh *core.Shared) *components.LineEditScreen {
 // buildSearchEdit creates the search overlay. ctrl+f seeds it from a one-line selection;
 // clicking the retained bar continues the existing query instead.
 func (s *Screen) buildSearchEdit(sh *core.Shared, seedSelection bool) *components.LineEditScreen {
+	s.replaceMode = false
 	initial := s.searchQuery
 	if selected := s.selectedText(); seedSelection && selected != "" && !strings.ContainsRune(selected, '\n') {
 		initial = selected
@@ -685,7 +688,10 @@ func (s *Screen) buildSearchEdit(sh *core.Shared, seedSelection bool) *component
 		return core.Action{}
 	}
 	// up/down mirror the trailer's ↑/↓ buttons while the field has focus.
-	edit.OnKey = func(_ *core.Shared, k string) (core.Action, bool) {
+	edit.OnKey = func(sh *core.Shared, k string) (core.Action, bool) {
+		if k == "ctrl+r" {
+			return core.Replace(s.buildReplaceEdit(sh, false, 1)), true
+		}
 		if s.searchNavigationKey(k) {
 			return core.Action{}, true
 		}
@@ -708,7 +714,7 @@ func (s *Screen) buildSearchEdit(sh *core.Shared, seedSelection bool) *component
 }
 
 // searchBarHit reports whether an incoming pane-relative (embedded) or absolute
-// (standalone) mouse cell lies in the retained three-row search box, and which
+// (standalone) mouse cell lies in the retained find/replace box, and which
 // prev/next button it hits there (0 for none).
 func (s *Screen) searchBarHit(sh *core.Shared, x, y int) (button int, hit bool) {
 	if !s.searchBarVisible() || s.searchEditing {
@@ -716,7 +722,7 @@ func (s *Screen) searchBarHit(sh *core.Shared, x, y int) (button int, hit bool) 
 	}
 	ax, ay := s.absCell(sh, x, y)
 	px, py, w, h := s.paneGeometry(sh)
-	top := py + max(h-editorSearchBarH, 0)
+	top := py + max(h-s.searchBarHeight(), 0)
 	if ax < px || ax >= px+w || ay < top || ay >= py+h {
 		return 0, false
 	}
@@ -808,6 +814,8 @@ func (s *Screen) Update(sh *core.Shared, msg tea.Msg) (screen core.Screen, actio
 		}
 	}()
 	switch m := msg.(type) {
+	case editorReplaceMsg:
+		return s, s.replaceCurrent()
 	case tea.BlurMsg:
 		s.resetMouseGesture()
 		return s, core.Action{}
@@ -926,6 +934,15 @@ func (s *Screen) Update(sh *core.Shared, msg tea.Msg) (screen core.Screen, actio
 				if button != 0 {
 					s.searchStep(button)
 					return s, core.Action{}
+				}
+				if s.replaceMode {
+					_, ay := s.absCell(sh, mm.X, mm.Y)
+					_, py, _, h := s.paneGeometry(sh)
+					field := 0
+					if ay == py+max(h-s.searchBarHeight(), 0)+2 {
+						field = 1
+					}
+					return s, core.Push(s.buildReplaceEdit(sh, false, field))
 				}
 				return s, core.Push(s.buildSearchEdit(sh, false))
 			}
@@ -1099,6 +1116,8 @@ func (s *Screen) commandKey(sh *core.Shared, k string, m tea.KeyPressMsg) (core.
 	switch {
 	case s.searchEnabled && k == "ctrl+f":
 		return core.Push(s.searchEdit(sh)), true
+	case s.searchEnabled && k == "ctrl+r":
+		return core.Push(s.buildReplaceEdit(sh, true, 0)), true
 	case k == "ctrl+z":
 		s.undo()
 		return core.Action{}, true
@@ -1254,6 +1273,9 @@ func (s *Screen) editKey(sh *core.Shared, k string, m tea.KeyPressMsg) (act core
 // is open.
 func (s *Screen) HelpView(sh *core.Shared) string {
 	if s.searchEditing {
+		if s.replaceMode {
+			return sh.BindingHelp(replaceHelp)
+		}
 		return sh.BindingHelp([]key.Binding{
 			key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑/↓", "prev/next match")),
 			key.NewBinding(key.WithKeys("enter", "esc"), key.WithHelp("enter/esc", "done")),
@@ -1273,6 +1295,7 @@ func (s *Screen) HelpBindings() []key.Binding {
 	if s.searchEnabled {
 		hints = append(hints,
 			key.NewBinding(key.WithKeys("ctrl+f"), key.WithHelp("ctrl+f", "search")),
+			key.NewBinding(key.WithKeys("ctrl+r"), key.WithHelp("ctrl+r", "replace")),
 			editorSearchPrevKey, editorSearchNextKey)
 	}
 	if s.onRelease != nil {
@@ -1392,19 +1415,17 @@ func (s *Screen) LineNumMode() bool { return s.lineNums }
 // the caret, which would undo wheel scrolls). The router calls it after every message, so
 // an unchanged geometry returns early: a wrapped rebuild walks the whole document.
 func (s *Screen) SetSize(_ *core.Shared, width, bodyHeight int) {
-	searchBar := s.searchBarVisible()
-	if !s.sizeDirty && width == s.lastSizeW && bodyHeight == s.lastSizeH && searchBar == s.lastSearchBar {
+	barH := s.searchBarHeight()
+	if !s.sizeDirty && width == s.lastSizeW && bodyHeight == s.lastSizeH && barH == s.lastSearchBarH {
 		// The buffer may have shrunk since the last message, so bound the offsets anyway.
 		s.clampScrollBounds()
 		return
 	}
-	s.lastSizeW, s.lastSizeH, s.lastSearchBar, s.sizeDirty = width, bodyHeight, searchBar, false
+	s.lastSizeW, s.lastSizeH, s.lastSearchBarH, s.sizeDirty = width, bodyHeight, barH, false
 	s.wrapGoalValid = false
 	s.paneH = bodyHeight
 	s.w, s.h = width-s.insetX(), bodyHeight-s.insetY()
-	if searchBar {
-		s.h -= editorSearchBarH
-	}
+	s.h -= barH
 	if s.bordered {
 		s.w-- // the right border
 		s.h-- // the bottom border
