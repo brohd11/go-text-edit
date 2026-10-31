@@ -420,6 +420,127 @@ func TestEditorSearchStepAndCount(t *testing.T) {
 	s.searchStep(1) // nothing to select
 }
 
+func TestEditorSearchNavigationShortcuts(t *testing.T) {
+	for _, fieldFocused := range []bool{false, true} {
+		for _, tc := range []struct {
+			chord string
+			want  []Position
+		}{
+			{"alt+=", []Position{{0, 4}, {1, 0}, {1, 4}, {0, 4}}},
+			{"f3", []Position{{0, 4}, {1, 0}, {1, 4}, {0, 4}}},
+			{"alt+-", []Position{{1, 4}, {1, 0}, {0, 4}, {1, 4}}},
+			{"shift+f3", []Position{{1, 4}, {1, 0}, {0, 4}, {1, 4}}},
+		} {
+			name := "document/" + tc.chord
+			if fieldFocused {
+				name = "field/" + tc.chord
+			}
+			t.Run(name, func(t *testing.T) {
+				s, sh := newEditor(Opts{Search: true})
+				const content = "one foo\nfoo foo\nbar"
+				s.setContent(content)
+				edit := s.searchEdit(sh)
+				lineEditKey(edit, sh, keyMsg("foo"))
+				if !fieldFocused {
+					lineEditKey(edit, sh, keyMsg("esc"))
+				}
+				for _, want := range tc.want {
+					var act core.Action
+					if fieldFocused {
+						act = lineEditKey(edit, sh, keyMsg(tc.chord))
+					} else {
+						act = editorSearchKey(s, sh, tc.chord)
+					}
+					if act.Msg != nil || act.Cmd != nil || s.searchEditing != fieldFocused {
+						t.Fatal("navigation changed search focus or emitted an action")
+					}
+					if s.CursorPosition() != want || s.selectedText() != "foo" {
+						t.Fatalf("caret=%+v selection=%q, want %+v foo", s.CursorPosition(), s.selectedText(), want)
+					}
+				}
+				if s.Text() != content || s.searchQuery != "foo" || edit.Value() != "foo" || s.dirty || len(s.undoStack) != 0 || len(s.redoStack) != 0 {
+					t.Fatal("navigation changed content, query, or edit history")
+				}
+			})
+		}
+	}
+}
+
+func TestEditorSearchNavigationAfterEditing(t *testing.T) {
+	s, sh := newEditor(Opts{Search: true})
+	s.setContent("foo\n" + strings.Repeat("line\n", 30) + "foo foo")
+	s.SetSize(sh, 60, 12)
+	edit := s.searchEdit(sh)
+	lineEditKey(edit, sh, keyMsg("foo"))
+	lineEditKey(edit, sh, keyMsg("esc"))
+	s.SetSize(sh, 60, 12)
+
+	editorSearchKey(s, sh, "alt+=")
+	if s.curY != 31 || s.curX != 0 || s.scrY == 0 || s.curY < s.scrY || s.curY >= s.scrY+s.h {
+		t.Fatalf("next match was not revealed: caret=(%d,%d) scroll=%d", s.curY, s.curX, s.scrY)
+	}
+	editorSearchKey(s, sh, "replacement")
+	afterEdit := s.Text()
+	undoCount := len(s.undoStack)
+	editorSearchKey(s, sh, "f3")
+	if s.curY != 31 || s.curX != 12 || s.selectedText() != "foo" || len(s.searchHits) != 2 {
+		t.Fatalf("next after replacement: caret=(%d,%d) selection=%q hits=%d", s.curY, s.curX, s.selectedText(), len(s.searchHits))
+	}
+	s.Reveal(Position{Line: 10})
+	editorSearchKey(s, sh, "shift+f3")
+	if s.curY != 0 || s.curX != 0 || s.selectedText() != "foo" {
+		t.Fatal("previous match did not follow the manually moved caret")
+	}
+	if s.Text() != afterEdit || s.searchQuery != "foo" || len(s.undoStack) != undoCount {
+		t.Fatal("navigation changed the edited content, query, or undo history")
+	}
+	editorSearchKey(s, sh, "ctrl+z")
+	if !strings.HasSuffix(s.Text(), "foo foo") {
+		t.Fatal("one undo did not restore the replaced match")
+	}
+	redoCount := len(s.redoStack)
+	editorSearchKey(s, sh, "f3")
+	if len(s.redoStack) != redoCount {
+		t.Fatal("navigation cleared redo history")
+	}
+	editorSearchKey(s, sh, "ctrl+y")
+	if s.Text() != afterEdit {
+		t.Fatal("redo did not restore the replacement after navigation")
+	}
+}
+
+func TestEditorSearchNavigationInertWithoutMatches(t *testing.T) {
+	for _, tc := range []struct {
+		name, query string
+		enabled     bool
+	}{
+		{"empty", "", true},
+		{"no matches", "missing", true},
+		{"disabled", "foo", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, sh := newEditor(Opts{Search: tc.enabled})
+			s.setContent("foo bar")
+			setSearchQuery(s, tc.query)
+			selectRange(s, 0, 4, 0, 7)
+			before := s.historyState()
+			for _, chord := range []string{"alt+-", "alt+=", "shift+f3", "f3"} {
+				act := editorSearchKey(s, sh, chord)
+				if act.Msg != nil || act.Cmd != nil || s.historyState() != before || s.Text() != "foo bar" || s.searchQuery != tc.query || s.searchEditing || len(s.undoStack) != 0 {
+					t.Fatalf("%s changed the document, query, selection, or history", chord)
+				}
+				var advertised bool
+				for _, binding := range s.HelpBindings() {
+					advertised = advertised || core.MatchKey(chord, binding)
+				}
+				if advertised != tc.enabled {
+					t.Fatalf("%s advertised=%v, search enabled=%v", chord, advertised, tc.enabled)
+				}
+			}
+		})
+	}
+}
+
 // TestEditorRetainedSearchBarButtons: ↓/↑ on the retained bar step through matches and
 // keep the bar unfocused; the query side still reopens the field.
 func TestEditorRetainedSearchBarButtons(t *testing.T) {

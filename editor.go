@@ -627,6 +627,28 @@ func (s *Screen) CrumbLabel(short bool) string {
 
 const editorSearchBarH = 3 // one input row plus the rounded box's top and bottom borders
 
+var (
+	editorSearchPrevKey = key.NewBinding(key.WithKeys("alt+-", "shift+f3"), key.WithHelp("alt+- / shift+f3", "prev match"))
+	editorSearchNextKey = key.NewBinding(key.WithKeys("alt+=", "f3"), key.WithHelp("alt+= / f3", "next match"))
+)
+
+// searchNavigationKey works with either the document or the search field focused.
+// Claiming the key before selection handling keeps navigation out of edit history.
+func (s *Screen) searchNavigationKey(k string) bool {
+	if !s.searchEnabled {
+		return false
+	}
+	switch {
+	case core.MatchKey(k, editorSearchPrevKey):
+		s.searchStep(-1)
+	case core.MatchKey(k, editorSearchNextKey):
+		s.searchStep(1)
+	default:
+		return false
+	}
+	return true
+}
+
 // searchEdit builds the ctrl+f line edit over the reserved bottom bar; the editor keeps
 // only the live query.
 func (s *Screen) searchEdit(sh *core.Shared) *components.LineEditScreen {
@@ -664,6 +686,9 @@ func (s *Screen) buildSearchEdit(sh *core.Shared, seedSelection bool) *component
 	}
 	// up/down mirror the trailer's ↑/↓ buttons while the field has focus.
 	edit.OnKey = func(_ *core.Shared, k string) (core.Action, bool) {
+		if s.searchNavigationKey(k) {
+			return core.Action{}, true
+		}
 		switch k {
 		case "up":
 			s.searchStep(-1)
@@ -1068,6 +1093,9 @@ func (s *Screen) commandKey(sh *core.Shared, k string, m tea.KeyPressMsg) (core.
 	if s.handleCompletionKey(k, m) {
 		return core.Action{}, true
 	}
+	if s.searchNavigationKey(k) {
+		return core.Action{}, true
+	}
 	switch {
 	case s.searchEnabled && k == "ctrl+f":
 		return core.Push(s.searchEdit(sh)), true
@@ -1243,7 +1271,9 @@ func (s *Screen) HelpBindings() []key.Binding {
 		key.NewBinding(key.WithKeys("alt+w"), key.WithHelp("alt+w", "close")),
 	}
 	if s.searchEnabled {
-		hints = append(hints, key.NewBinding(key.WithKeys("ctrl+f"), key.WithHelp("ctrl+f", "search")))
+		hints = append(hints,
+			key.NewBinding(key.WithKeys("ctrl+f"), key.WithHelp("ctrl+f", "search")),
+			editorSearchPrevKey, editorSearchNextKey)
 	}
 	if s.onRelease != nil {
 		hints = append(hints, key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "leave pane")))
