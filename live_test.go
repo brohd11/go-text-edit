@@ -7,6 +7,8 @@ import (
 
 	"github.com/brohd11/bubblestack/core"
 
+	tea "charm.land/bubbletea/v2"
+
 	"charm.land/lipgloss/v2"
 
 	"github.com/charmbracelet/x/ansi"
@@ -132,6 +134,51 @@ func TestLiveRenderClickMapsThroughRenderer(t *testing.T) {
 		s.clickAt(sh, s.insetX()+s.leftGutterWidth()+3, s.insetY()+1)
 		if s.curY != 1 || s.curX != 5 {
 			t.Fatalf("wrap=%v: click at rendered cell 3 = (%d,%d), want (1,5)", wrap, s.curY, s.curX)
+		}
+	}
+}
+
+// The press flips the rendered heading to source, so the same pointer cell now maps two
+// columns further left. A release there must not select that phantom span.
+func TestLiveRenderClickReleaseKeepsCaret(t *testing.T) {
+	for _, wrap := range []bool{false, true} {
+		s, sh := liveEditor(t, "x\n# Heading", Opts{Wrap: wrap})
+		x, y := s.insetX()+s.leftGutterWidth()+3, s.insetY()+1
+		s.Update(sh, tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+		_ = s.View(sh)
+		s.Update(sh, tea.MouseReleaseMsg{X: x, Y: y, Button: tea.MouseNone})
+		if s.selectionActive() || s.curY != 1 || s.curX != 5 {
+			t.Fatalf("wrap=%v: click on a rendered row: selection=%q caret=(%d,%d), want none at (1,5)",
+				wrap, s.selectedText(), s.curY, s.curX)
+		}
+	}
+}
+
+// A second press on the same cell is a double click even though the row is raw by then.
+func TestLiveRenderDoubleClickSelectsWord(t *testing.T) {
+	for _, wrap := range []bool{false, true} {
+		s, sh := liveEditor(t, "x\n# Heading", Opts{Wrap: wrap})
+		x, y := s.insetX()+s.leftGutterWidth()+3, s.insetY()+1
+		s.Update(sh, tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+		s.Update(sh, tea.MouseReleaseMsg{X: x, Y: y, Button: tea.MouseNone})
+		_ = s.View(sh)
+		s.Update(sh, tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+		if got := s.selectedText(); got != "Heading" {
+			t.Fatalf("wrap=%v: double click on a rendered row selected %q, want %q", wrap, got, "Heading")
+		}
+	}
+}
+
+// Once the pointer leaves the pressed cell it maps against the raw row now on screen.
+func TestLiveRenderDragAfterFlipMapsRaw(t *testing.T) {
+	for _, wrap := range []bool{false, true} {
+		s, sh := liveEditor(t, "x\n# Heading", Opts{Wrap: wrap})
+		x, y := s.insetX()+s.leftGutterWidth()+3, s.insetY()+1
+		s.Update(sh, tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft}) // anchor (1,5): "d"
+		s.Update(sh, tea.MouseMotionMsg{X: x + 3, Y: y, Button: tea.MouseLeft})
+		s.Update(sh, tea.MouseReleaseMsg{X: x + 3, Y: y, Button: tea.MouseNone})
+		if got := s.selectedText(); got != "di" { // raw cell 6 is col 6 "i", inclusive
+			t.Fatalf("wrap=%v: drag after the flip selected %q, want %q", wrap, got, "di")
 		}
 	}
 }

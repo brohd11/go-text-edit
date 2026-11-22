@@ -146,6 +146,12 @@ type Screen struct {
 	dragSeq                   int     // bumped on reset AND tick consumption, so duplicate broadcasts die
 	selStart, selEnd          textPos // normalized half-open selected buffer range
 
+	// A press can flip its live-rendered row to source, so the same pointer cell maps to a
+	// different column afterwards. Until the pointer leaves the pressed cell it keeps
+	// meaning the position the press resolved (see extendDrag and pressSelection).
+	pressX, pressY int  // the last left press's pointer cell, in the frame positionAt reads
+	pressHeld      bool // the active drag's pointer has not left that cell (nor wheeled) since
+
 	clickPos   textPos   // where the previous left press landed
 	clickTime  time.Time // when it landed, for the multi-click window
 	clickCount int       // 1 = caret, 2 = word, 3 = line; 0 ⇒ no press to build on
@@ -973,6 +979,7 @@ func (s *Screen) Update(sh *core.Shared, msg tea.Msg) (screen core.Screen, actio
 			// Mid-drag, a wheel notch grows the selection over what the view revealed, as an
 			// auto-scroll frame does.
 			if s.dragging {
+				s.pressHeld = false // a notch under a still pointer is a deliberate extension
 				return s, core.Async(s.trackDrag(sh, mm.X, mm.Y))
 			}
 		}

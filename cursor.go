@@ -202,12 +202,18 @@ func (s *Screen) pressSelection(sh *core.Shared, x, y int, now time.Time) {
 		s.resetMouseGesture()
 		return
 	}
+	// The same pointer cell is the same click even when the first press flipped a live row
+	// to source and the cell now maps elsewhere: keep what the first press resolved.
+	if s.clickCount > 0 && x == s.pressX && y == s.pressY && now.Sub(s.clickTime) < editorMultiClickWindow {
+		p = s.clickPos
+	}
 	if s.clickCount > 0 && p == s.clickPos && now.Sub(s.clickTime) < editorMultiClickWindow {
 		s.clickCount++
 	} else {
 		s.clickCount = 1
 	}
 	s.clickPos, s.clickTime = p, now
+	s.pressX, s.pressY = x, y
 	s.resetMouseGesture()
 	switch s.clickCount {
 	case 2:
@@ -217,6 +223,7 @@ func (s *Screen) pressSelection(sh *core.Shared, x, y int, now time.Time) {
 	default:
 		s.clickCount = 1
 		s.startDragAt(p)
+		s.pressHeld = true
 		return
 	}
 	// Multi-click selection is complete on the press: no drag is left running, so motion
@@ -314,7 +321,7 @@ func (s *Screen) startDragAt(p textPos) {
 // resetMouseGesture ends the active mouse gesture and bumps the drag generation, so any
 // in-flight auto-scroll tick arrives stale.
 func (s *Screen) resetMouseGesture() {
-	s.dragging, s.dragScrolling = false, false
+	s.dragging, s.dragScrolling, s.pressHeld = false, false, false
 	s.bar.Release()
 	s.dragSeq++
 }
@@ -425,6 +432,16 @@ func editorDragStep(over, zone, unit int) int {
 }
 
 func (s *Screen) extendDrag(sh *core.Shared, x, y int) {
+	// The pointer is still on the cell it pressed. Re-mapping it would read the row's new
+	// layout (a press flips a live-rendered row to source) and select a phantom span.
+	if s.pressHeld {
+		if x == s.pressX && y == s.pressY {
+			s.clearSelection()
+			s.curY, s.curX, s.wantX = s.dragAnchor.y, s.dragAnchor.x, s.dragAnchor.x
+			return
+		}
+		s.pressHeld = false
+	}
 	p, ok := s.positionAt(sh, x, y, true)
 	if !ok {
 		return
