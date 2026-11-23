@@ -186,6 +186,7 @@ func (s *Screen) clickAt(sh *core.Shared, x, y int) {
 	if !ok {
 		return
 	}
+	s.endHistoryGroup()
 	s.resetMouseGesture()
 	s.clearSelection()
 	s.curY, s.curX, s.wantX = p.y, p.x, p.x
@@ -196,6 +197,7 @@ func (s *Screen) clickAt(sh *core.Shared, x, y int) {
 // editorMultiClickWindow select a word, then a line; a fourth starts over. now is a
 // parameter for tests.
 func (s *Screen) pressSelection(sh *core.Shared, x, y int, now time.Time) {
+	s.endHistoryGroup()
 	p, ok := s.positionAt(sh, x, y, false)
 	if !ok {
 		s.clickCount = 0
@@ -294,6 +296,7 @@ func (s *Screen) selectLineAt(p textPos) {
 
 // selectAll selects the whole buffer, caret at the end. An empty buffer selects nothing.
 func (s *Screen) selectAll() {
+	s.endHistoryGroup()
 	last := len(s.lines) - 1
 	end := textPos{last, len(s.lines[last])}
 	s.selStart, s.selEnd = textPos{}, end
@@ -310,6 +313,7 @@ func (s *Screen) startDrag(sh *core.Shared, x, y int) {
 }
 
 func (s *Screen) startDragAt(p textPos) {
+	s.endHistoryGroup()
 	s.clearSelection()
 	s.curY, s.curX, s.wantX = p.y, p.x, p.x
 	s.clampScrollVisible()
@@ -432,6 +436,7 @@ func editorDragStep(over, zone, unit int) int {
 }
 
 func (s *Screen) extendDrag(sh *core.Shared, x, y int) {
+	s.endHistoryGroup()
 	// The pointer is still on the cell it pressed. Re-mapping it would read the row's new
 	// layout (a press flips a live-rendered row to source) and select a phantom span.
 	if s.pressHeld {
@@ -518,6 +523,7 @@ func (s *Screen) selectRangeFrom(anchor textPos) {
 // extendSelection runs an ordinary caret move as a selection gesture: read the anchor
 // BEFORE the move (the move is what shifts the caret off it), then span the two.
 func (s *Screen) extendSelection(move func()) {
+	s.endHistoryGroup()
 	anchor := s.selectionAnchor()
 	move()
 	s.selectFrom(anchor)

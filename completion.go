@@ -161,6 +161,7 @@ func (s *Screen) selectCompletionStop(index int) {
 	if s.completion == nil || index < 0 || index >= len(s.completion.stops) {
 		return
 	}
+	s.endHistoryGroup()
 	s.completion.active = index
 	stop := s.completion.stops[index]
 	s.selStart, s.selEnd = stop.start, stop.end
@@ -172,6 +173,7 @@ func (s *Screen) selectCompletionStop(index int) {
 }
 
 func (s *Screen) advanceCompletionStop() {
+	s.endHistoryGroup()
 	if s.completion == nil {
 		return
 	}

@@ -11,6 +11,85 @@ import (
 // Buffer mutation and undo history for Screen. Every change is a range replacement, and a
 // key event records only the text it replaced.
 
+type editorHistoryKind uint8
+
+const (
+	historyAtomic editorHistoryKind = iota
+	historyTyping
+	historyBackspace
+	historyDelete
+)
+
+const editorHistoryGroupDelay = 500 * time.Millisecond
+
+func (s *Screen) endHistoryGroup() {
+	s.historyGroup = historyAtomic
+	s.historyLastEdit = time.Time{}
+}
+
+func (s *Screen) historyKeyKind(k string, m tea.KeyPressMsg) editorHistoryKind {
+	if s.selectionActive() {
+		return historyAtomic
+	}
+	switch k {
+	case "backspace":
+		return historyBackspace
+	case "delete", "ctrl+d":
+		return historyDelete
+	}
+	if m.Text != "" && !strings.ContainsAny(m.Text, "\r\n\t") {
+		return historyTyping
+	}
+	return historyAtomic
+}
+
+// historyGroupKind checks the actual mutation as well as the triggering key. In
+// particular, auto-pairs insert/delete two runes or leave the caret inside the
+// insertion, so they remain atomic even though their keys normally group.
+func historyGroupKind(entry *editorHistoryEntry) editorHistoryKind {
+	if len(entry.changes) != 1 || posLess(entry.before.selStart, entry.before.selEnd) ||
+		posLess(entry.after.selStart, entry.after.selEnd) {
+		return historyAtomic
+	}
+	change := entry.changes[0]
+	before := textPos{entry.before.curY, entry.before.curX}
+	after := textPos{entry.after.curY, entry.after.curX}
+	switch entry.kind {
+	case historyTyping:
+		if change.deleted == "" && change.inserted != "" && !strings.ContainsAny(change.inserted, "\r\n\t") &&
+			change.start == before && textEnd(change.start, change.inserted) == after {
+			return historyTyping
+		}
+	case historyBackspace:
+		if change.inserted == "" && utf8.RuneCountInString(change.deleted) == 1 &&
+			textEnd(change.start, change.deleted) == before && change.start == after {
+			return historyBackspace
+		}
+	case historyDelete:
+		if change.inserted == "" && utf8.RuneCountInString(change.deleted) == 1 &&
+			change.start == before && before == after {
+			return historyDelete
+		}
+	}
+	return historyAtomic
+}
+
+// foldHistoryChange merges next into the group's single change. historyGroupKind and the
+// merge's before/after check guarantee next is contiguous with last: typing appends at
+// its end, backspace deletes immediately before its start, and delete removes the text
+// at the same start.
+func foldHistoryChange(last *editorChange, next editorChange, kind editorHistoryKind) {
+	switch kind {
+	case historyTyping:
+		last.inserted += next.inserted
+	case historyBackspace:
+		last.start = next.start
+		last.deleted = next.deleted + last.deleted
+	case historyDelete:
+		last.deleted += next.deleted
+	}
+}
+
 // ---------- buffer editing ----------
 
 // setContent replaces the buffer with loaded file content, marking it clean.
@@ -38,6 +117,7 @@ func (s *Screen) setContent(content string) {
 	s.dirty = false
 	s.undoStack, s.redoStack = nil, nil
 	s.activeEdit = nil
+	s.endHistoryGroup()
 	s.revision, s.savedRevision, s.nextRevision = 0, 0, 1
 	s.editSeq++ // the buffer changed even though the load is clean: reparse
 	s.textSeq = -1
@@ -113,12 +193,27 @@ func (s *Screen) finishHistory(entry *editorHistoryEntry) bool {
 	s.nextRevision++
 	s.dirty = s.revision != s.savedRevision
 	entry.after = s.historyState()
-	s.undoStack = pushEditorHistory(s.undoStack, *entry)
+	kind := historyGroupKind(entry)
+	now := time.Now()
+	if s.historyClock != nil {
+		now = s.historyClock()
+	}
+	elapsed := now.Sub(s.historyLastEdit)
+	if last := len(s.undoStack) - 1; last >= 0 && kind != historyAtomic && kind == s.historyGroup &&
+		elapsed >= 0 && elapsed < editorHistoryGroupDelay && s.undoStack[last].after == entry.before {
+		previous := &s.undoStack[last]
+		foldHistoryChange(&previous.changes[len(previous.changes)-1], entry.changes[0], kind)
+		previous.after = entry.after
+	} else {
+		s.undoStack = pushEditorHistory(s.undoStack, *entry)
+	}
+	s.historyGroup, s.historyLastEdit = kind, now
 	s.redoStack = nil
 	return true
 }
 
 func (s *Screen) undo() {
+	s.endHistoryGroup()
 	s.cancelCompletionSession()
 	if len(s.undoStack) == 0 {
 		return
@@ -136,6 +231,7 @@ func (s *Screen) undo() {
 }
 
 func (s *Screen) redo() {
+	s.endHistoryGroup()
 	s.cancelCompletionSession()
 	if len(s.redoStack) == 0 {
 		return

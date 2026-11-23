@@ -23,6 +23,7 @@ func copySelectionCmd(text string, cut bool) core.Action {
 // pasteClipboardCmd is the reading half, addressed to the editor that asked for it (see
 // editorPastedMsg). The platform clipboard read stays off the update/render path.
 func pasteClipboardCmd(target *Screen) core.Action {
+	target.endHistoryGroup()
 	return core.Async(func() tea.Msg {
 		text, err := readEditorClipboard()
 		return editorPastedMsg{target: target, text: text, err: err}
@@ -98,6 +99,7 @@ func (s *Screen) copySelection(cut bool) core.Action {
 // completes (undo covers a failed write). Without a selection it takes the whole line,
 // newline included, so cut and paste moves a line.
 func (s *Screen) copyOrCut(cut bool) core.Action {
+	s.endHistoryGroup()
 	if s.selectionActive() {
 		text := s.selectedText()
 		if cut {
@@ -132,6 +134,8 @@ func (s *Screen) deleteLine() {
 // editAtomic runs one mutation as a single undo step from outside key() (a menu Pick
 // never passes through it). A no-op leaves the undo stack alone.
 func (s *Screen) editAtomic(mutate func()) {
+	s.endHistoryGroup()
+	defer s.endHistoryGroup()
 	entry := s.beginHistory()
 	mutate()
 	if !s.finishHistory(entry) {

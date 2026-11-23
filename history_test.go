@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -12,26 +13,29 @@ import (
 func undoEditor(s *Screen) { s.key(nil, keyMsg("ctrl+z")) }
 func redoEditor(s *Screen) { s.key(nil, keyMsg("ctrl+y")) }
 
-func TestEditorUndoRedoPerKeyEvent(t *testing.T) {
+// Freeze time unless the test explicitly advances it, without sleeping.
+func historyTestClock(s *Screen) func(time.Duration) {
+	now := time.Unix(1000, 0)
+	s.historyClock = func() time.Time { return now }
+	return func(d time.Duration) { now = now.Add(d) }
+}
+
+func TestEditorUndoRedoGroupedTyping(t *testing.T) {
 	s, _ := newEditor(Opts{})
+	historyTestClock(s)
 	typeRunes(s, []rune("paste")...)
 	typeRunes(s, '!')
-	if got := buffer(s); got != "paste!" || len(s.undoStack) != 2 {
-		t.Fatalf("two rune events = buffer %q, history %d; want paste! and 2", got, len(s.undoStack))
+	if got := buffer(s); got != "paste!" || len(s.undoStack) != 1 {
+		t.Fatalf("two rune events = buffer %q, history %d; want paste! and 1", got, len(s.undoStack))
 	}
 
 	undoEditor(s)
-	if got := buffer(s); got != "paste" {
-		t.Fatalf("first undo = %q, want paste", got)
-	}
-	undoEditor(s)
 	if got := buffer(s); got != "" {
-		t.Fatalf("multi-rune event should undo atomically, got %q", got)
+		t.Fatalf("group should undo immediately and atomically, got %q", got)
 	}
-	redoEditor(s)
 	redoEditor(s)
 	if got := buffer(s); got != "paste!" {
-		t.Fatalf("two redos = %q, want paste!", got)
+		t.Fatalf("one redo = %q, want paste!", got)
 	}
 }
 
@@ -161,7 +165,9 @@ func TestEditorUndoCoversDeletionFamilies(t *testing.T) {
 
 func TestEditorRedoInvalidatedByNewEdit(t *testing.T) {
 	s, _ := newEditor(Opts{})
+	advance := historyTestClock(s)
 	typeRunes(s, 'a')
+	advance(editorHistoryGroupDelay)
 	typeRunes(s, 'b')
 	undoEditor(s)
 	typeRunes(s, 'c')
@@ -176,8 +182,11 @@ func TestEditorRedoInvalidatedByNewEdit(t *testing.T) {
 
 func TestEditorHistoryLimit(t *testing.T) {
 	s, _ := newEditor(Opts{})
+	advance := historyTestClock(s)
 	for i := 0; i < editorHistoryLimit+1; i++ {
 		typeRunes(s, 'x')
+		typeRunes(s, 'y')
+		advance(editorHistoryGroupDelay)
 	}
 	if len(s.undoStack) != editorHistoryLimit {
 		t.Fatalf("undo history = %d, want cap %d", len(s.undoStack), editorHistoryLimit)
@@ -185,8 +194,8 @@ func TestEditorHistoryLimit(t *testing.T) {
 	for i := 0; i < editorHistoryLimit+5; i++ {
 		undoEditor(s)
 	}
-	if got := buffer(s); got != "x" {
-		t.Fatalf("oldest retained history should leave the evicted first edit, got %q", got)
+	if got := buffer(s); got != "xy" {
+		t.Fatalf("oldest retained history should leave the evicted first group, got %q", got)
 	}
 }
 

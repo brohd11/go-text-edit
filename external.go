@@ -60,6 +60,7 @@ func (s *Screen) Reveal(p Position) bool {
 	if p.Line < 0 || p.Line >= len(s.lines) {
 		return false
 	}
+	s.endHistoryGroup()
 	col := min(max(p.Column, 0), len(s.lines[p.Line]))
 	s.cancelCompletionSession()
 	s.clearSelection()

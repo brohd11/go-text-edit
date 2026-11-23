@@ -29,6 +29,7 @@ func (s *Screen) Save(sh *core.Shared) core.Action {
 // SaveAs asks for a name (ctrl+shift+s), seeded with the buffer's path: unchanged, it
 // re-saves in place; a new name moves the buffer there.
 func (s *Screen) SaveAs(sh *core.Shared) core.Action {
+	s.endHistoryGroup()
 	s.saveExits = false
 	return core.Push(s.saveAsEdit(sh))
 }
@@ -36,6 +37,7 @@ func (s *Screen) SaveAs(sh *core.Shared) core.Action {
 // saveInPlace is Save under whatever saveExits the caller set: the close popup's "y"
 // saves and then exits.
 func (s *Screen) saveInPlace(sh *core.Shared) core.Action {
+	s.endHistoryGroup()
 	if s.path == "" {
 		return core.Push(s.saveAsEdit(sh))
 	}
@@ -196,6 +198,7 @@ func (s *Screen) SetPath(path string) tea.Cmd { return s.applySaveName(path) }
 // saveCmd writes a snapshot of the buffer to Path asynchronously, reporting an
 // editorSavedMsg. An empty path is an error. Missing parent directories are created.
 func (s *Screen) saveCmd() tea.Cmd {
+	s.endHistoryGroup()
 	path := s.path
 	revision := s.revision
 	content := s.Text()

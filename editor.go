@@ -162,6 +162,9 @@ type Screen struct {
 
 	undoStack, redoStack                  []editorHistoryEntry
 	activeEdit                            *editorHistoryEntry
+	historyGroup                          editorHistoryKind
+	historyLastEdit                       time.Time
+	historyClock                          func() time.Time // nil uses time.Now; tests control edit timing
 	revision, savedRevision, nextRevision uint64
 	completion                            *editorCompletionSession
 
@@ -204,6 +207,7 @@ type editorChange struct {
 type editorHistoryEntry struct {
 	changes       []editorChange
 	before, after editorState
+	kind          editorHistoryKind
 }
 
 // wrapRow is one display row of a soft-wrapped line: the half-open cell range
@@ -572,6 +576,7 @@ func (s *Screen) SetEmbedded(on bool) {
 func (s *Screen) SetFocused(focused bool) {
 	s.focused = focused
 	if !focused {
+		s.endHistoryGroup()
 		s.resetMouseGesture()
 	}
 }
@@ -666,6 +671,7 @@ func (s *Screen) searchEdit(sh *core.Shared) *components.LineEditScreen {
 // buildSearchEdit creates the search overlay. ctrl+f seeds it from a one-line selection;
 // clicking the retained bar continues the existing query instead.
 func (s *Screen) buildSearchEdit(sh *core.Shared, seedSelection bool) *components.LineEditScreen {
+	s.endHistoryGroup()
 	s.replaceMode = false
 	initial := s.searchQuery
 	if selected := s.selectedText(); seedSelection && selected != "" && !strings.ContainsRune(selected, '\n') {
@@ -823,6 +829,7 @@ func (s *Screen) Update(sh *core.Shared, msg tea.Msg) (screen core.Screen, actio
 	case editorReplaceMsg:
 		return s, s.replaceCurrent()
 	case tea.BlurMsg:
+		s.endHistoryGroup()
 		s.resetMouseGesture()
 		return s, core.Action{}
 	case editorDragScrollMsg:
@@ -921,6 +928,7 @@ func (s *Screen) Update(sh *core.Shared, msg tea.Msg) (screen core.Screen, actio
 	case tea.KeyPressMsg:
 		return s.key(sh, m)
 	case tea.MouseClickMsg:
+		s.endHistoryGroup()
 		s.cancelCompletionSession()
 		mm := m.Mouse()
 		switch mm.Button {
@@ -1053,16 +1061,24 @@ func (s *Screen) KeyName(m tea.KeyPressMsg) string {
 // in a pane it is the host's pane key.
 func (s *Screen) key(sh *core.Shared, m tea.KeyPressMsg) (core.Screen, core.Action) {
 	k := s.KeyName(m)
+	kind := s.historyKeyKind(k, m)
+	if kind == historyAtomic || kind != s.historyGroup {
+		s.endHistoryGroup()
+	}
 	if k != "up" && k != "down" && k != "shift+up" && k != "shift+down" {
 		s.wrapGoalValid = false
 	}
 	s.resetMouseGesture()
 	s.clickCount = 0 // typing between two clicks makes the second one a fresh first click
 	if act, ok := s.commandKey(sh, k, m); ok {
+		s.endHistoryGroup()
 		return s, act
 	}
 	if editorEditKey(k, m) {
 		entry := s.beginHistory()
+		if entry != nil {
+			entry.kind = kind
+		}
 		defer s.finishHistory(entry)
 	}
 	if s.selectionKey(k, m) || k == "enter" && s.languageEnter() {
@@ -1082,6 +1098,7 @@ func (s *Screen) key(sh *core.Shared, m tea.KeyPressMsg) (core.Screen, core.Acti
 // first (closePopup). The popup holds the editor itself, so it answers even while the
 // host shows something else in the editor's place.
 func (s *Screen) Close(sh *core.Shared) core.Action {
+	s.endHistoryGroup()
 	if !s.dirty {
 		return s.exit(sh)
 	}

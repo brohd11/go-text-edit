@@ -12,6 +12,13 @@ import editor "github.com/brohd11/go-text-edit"
 
 Start at `editor.New` and `editor.Opts`.
 
+Undo groups consecutive typing, including spaces and punctuation, until a pause of
+500 ms. Repeated backspaces and forward deletes group separately. Navigation,
+selection changes, focus loss, and saving end the current group. Paste, completion,
+indentation, comment toggles, selection replacement, and automatic pair insertion or
+deletion each remain separate undo steps. Edits are recorded immediately; undo is
+available while typing, and redo restores the same groups.
+
 `Opts.Search` enables Ctrl+F find and Ctrl+R replace. Replace has Find and Replace fields;
 Tab swaps them, Up/Down and Alt+-/= or Shift+F3/F3 select matches, and Enter selects a
 candidate or replaces the selected match and advances. Esc returns to the buffer while

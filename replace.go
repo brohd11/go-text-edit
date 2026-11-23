@@ -46,6 +46,7 @@ var _ core.OverlayPositioner = (*replaceScreen)(nil)
 var _ core.Filterer = (*replaceScreen)(nil)
 
 func (s *Screen) buildReplaceEdit(sh *core.Shared, seedSelection bool, field int) *replaceScreen {
+	s.endHistoryGroup()
 	if selected := s.selectedText(); seedSelection && selected != "" && !strings.ContainsRune(selected, '\n') {
 		s.searchQuery = selected
 	}
